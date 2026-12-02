@@ -69,6 +69,14 @@ Move from the org secret to keyless **GitHub OIDC**: the lab's workflow mints a 
 token and CyberAuth federates it (verifying the issuer and that the repo is under CyberCTF), so no
 long-lived secret is stored anywhere. Needs a one-time CyberAuth change to trust GitHub's OIDC.
 
+## Brief (`.ctf/brief.md`, optional)
+
+The lab's brief, in Markdown: the scene, and the accounts and addresses the player starts with
+(for example "Gitea: sign in as `alice` / `alice`"). The launcher shows it above the objectives.
+It must be a regular file of the repository (not a symlink), at most 20000 characters. Without the
+file no brief is sent and the lab keeps the brief it has; an empty file clears it. Needs a
+CyberBackend whose `publishLab` takes `contentMd`.
+
 ## Objectives (`.ctf/objectives.json`, optional)
 
 A lab's challenges and their guided steps, checked by CyberBackend (see its

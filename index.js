@@ -241,6 +241,31 @@ if (meta.architectures !== undefined) {
 // Engine compatibility, computed from the lab's spec with the Isoloom that generated it.
 const compat = isoloomCompat();
 
+// --- brief (.ctf/brief.md, optional): the lab's brief, Markdown, shown to players above the
+// objectives (the scene and the accounts they start with). Untrusted: a regular file of the
+// repository itself, never a symlink (which could point at a file of the runner, then shown to
+// every player), bounded, without control characters. Without the file no brief is sent and the
+// lab keeps the one it has.
+const BRIEF = ".ctf/brief.md";
+const BRIEF_MAX = 20000; // CyberBackend's limit, in characters
+let brief;
+{
+  let st = null;
+  try {
+    st = fs.lstatSync(BRIEF);
+  } catch {
+    // No brief.
+  }
+  if (st) {
+    if (st.isSymbolicLink() || !st.isFile()) fail(`${BRIEF} must be a regular file, not a link`);
+    if (st.size > 4 * BRIEF_MAX) fail(`${BRIEF} is too large`);
+    const text = fs.readFileSync(BRIEF, "utf8").replace(/\r\n/g, "\n");
+    if (CONTROL_CHARS.test(text)) fail(`${BRIEF} contains control characters`);
+    if (text.length > BRIEF_MAX) fail(`${BRIEF} is longer than ${BRIEF_MAX} characters`);
+    brief = text.trim();
+  }
+}
+
 // --- objectives (.ctf/objectives.json, optional): untrusted, validated field by field ---
 // A lab's challenges and their guided steps. `dev` values (the lab's development flags) are
 // for the lab only and never sent; a static flag is sent as its sha256 only.
@@ -369,6 +394,8 @@ async function main() {
     capabilities, question, runtime, docker, vm, cloud, repository, commit, providers, architectures,
     specFormat: compat.specFormat, minIsoloom: compat.minIsoloom, minIsothrum: isothrumVersion,
     ...(objectives ? { objectives } : {}),
+    // Sent only when the lab has a brief file: an empty one clears the brief, none keeps it.
+    ...(brief !== undefined ? { contentMd: brief } : {}),
   };
   const res = await fetch(`${backendUrl}/graphql`, {
     method: "POST",
@@ -399,7 +426,8 @@ async function main() {
   console.log(`Published ${slug} [${runtime}]: ${out.state} (${out.labId})`);
   console.log(`Providers: ${providers.join(", ")}`);
   console.log(`Engine: ${compat.specFormat}, isoloom ${compat.minIsoloom}, isothrum ${isothrumVersion}`);
-  if (objectives) console.log(`Objectives: ${objectives.map((o) => o.key + (o.steps ? ` (${o.steps.length} steps)` : "")).join(", ")}`);
+  if (brief !== undefined) console.log(`Brief: ${brief ? `${brief.length} characters` : "cleared"}`);
+  if (objectives) console.log(`Objectives:${objectives.map((o) => o.key + (o.steps ? ` (${o.steps.length} steps)` : "")).join(", ")}`);
 }
 
 main().catch((e) => fail(String((e && e.message) || e)));
