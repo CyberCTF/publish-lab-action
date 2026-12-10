@@ -48,9 +48,10 @@ it, `cloud/lab.yml` (its format is the launcher's `runtime/cloud_services/lab_fi
 registers it as runtime `CLOUD`, in the one cloud the file's top-level `provider:` names (`aws`,
 `azure` or `gcp`; anything else is refused). Isoloom has no part in it: no `isoloom.yml`, no
 generate step, and no spec format or Isoloom minimum is sent, only `isothrum_version`. A lab with
-both `isoloom.yml` and `cloud/lab.yml` is refused, and so is Isoloom's former `cloud-services`
-output (Isoloom 3.0 removed the spec's `cloud:` section). The publish workflow of a cloud lab
-skips the Isoloom steps:
+both `isoloom.yml` and `cloud/lab.yml` is refused. A lab still built with an Isoloom older than 3.0
+from a spec's `cloud:` section (Isoloom's former `cloud-services` output, which 3.0 removed) still
+registers as before, until it moves to this format. The publish workflow of a cloud lab skips the
+Isoloom steps:
 
 ```yaml
     steps:

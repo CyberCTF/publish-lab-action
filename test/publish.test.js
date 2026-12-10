@@ -90,11 +90,12 @@ test("a cloud lab file that isn't one the action takes is refused before anythin
   }
 });
 
-test("Isoloom's former cloud-services output is refused with the way out", () => {
-  const r = run(lab({ "bin/isoloom": ISOLOOM, ".isoloom/cloud-services/up.sh": "#!/bin/sh\n", ".isoloom/resolved.json": '{"cloud":{"provider":"aws"}}' }));
-  assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /cloud\/lab\.yml/);
-  assert.equal(r.input, null);
+test("a lab of Isoloom's former cloud-services target still registers in its cloud", () => {
+  const r = run(lab({ "bin/isoloom": ISOLOOM, "isoloom.yml": "name: x\n", ".isoloom/cloud-services/up.sh": "#!/bin/sh\n", ".isoloom/resolved.json": '{"cloud":{"provider":"gcp"}}' }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.input.runtime, "CLOUD");
+  assert.deepEqual(r.input.providers, ["gcp"]);
+  assert.equal(r.input.specFormat, "V1");
 });
 
 test("a container lab still registers from its Isoloom spec", () => {

@@ -211,24 +211,33 @@ function cloudLab() {
 }
 const cloudLabFile = cloudLab();
 
-// Isoloom's former cloud-services output (Isoloom 0.10 to 2.x): gone since Isoloom 3.0, which
-// removed the spec's `cloud:` section. Such a lab moves to cloud/*.tf + cloud/lab.yml.
-if (!cloudLabFile && isDir(".isoloom/cloud-services")) {
-  fail(`Isoloom's cloud-services output is no longer read (Isoloom 3.0 removed \`cloud:\`): make the lab a Terraform module in cloud/ with ${CLOUD_LAB_FILE}`);
-}
+// Isoloom's former cloud-services target (Isoloom 0.10 to 2.x, a spec's `cloud:` section): its
+// generated tree, the cloud named in resolved.json. Isoloom 3.0 removed it, but labs still built
+// with an older Isoloom register this way until they move to cloud/*.tf + cloud/lab.yml.
+const cloudServices = !cloudLabFile && isFile(".isoloom/cloud-services/up.sh");
 
-const runtime = cloudLabFile ? "CLOUD" : isFile(".isoloom/docker/compose.yml") ? "DOCKER" : "VM";
+const runtime = cloudLabFile || cloudServices ? "CLOUD" : isFile(".isoloom/docker/compose.yml") ? "DOCKER" : "VM";
 
 // The ways the lab can run, each from the edition Isoloom generated for it. A dual-form lab (one
 // isoloom.yml generated as both a Docker and a Vagrant edition) reports more than one, so the
 // launcher can offer a place for each; `runtime` above stays the primary/legacy value. A cloud
-// lab runs one way only, in its cloud.
+// lab in the launcher's format runs one way only, in its cloud.
 const docker = !cloudLabFile && isFile(".isoloom/docker/compose.yml");
 const vm = !cloudLabFile && isFile(".isoloom/vagrant/Vagrantfile");
-const cloud = !!cloudLabFile;
+const cloud = !!cloudLabFile || cloudServices;
 
 const derived = new Set();
 if (cloudLabFile) derived.add(cloudLabFile.provider);
+if (cloudServices) {
+  let resolved;
+  try {
+    resolved = JSON.parse(fs.readFileSync(".isoloom/resolved.json", "utf8")).cloud;
+  } catch {
+    fail("cannot read .isoloom/resolved.json (regenerate with Isoloom 0.10 or later)");
+  }
+  if (!resolved || !CLOUD_PROVIDERS.has(resolved.provider)) fail("resolved.json names no supported cloud (aws, azure, gcp)");
+  derived.add(resolved.provider);
+}
 if (vm) {
   ["virtualbox", "vmware_desktop", "parallels", "hyperv", "libvirt", "vmware_esxi"].forEach((p) => derived.add(p));
   // QEMU (an x86 lab emulated on an Apple Silicon Mac): only from an Isoloom that generates it
@@ -250,7 +259,7 @@ for (const base of cloudLabFile ? [] : [".isoloom/cloud-docker", ".isoloom/cloud
     if (ALLOWED_PROVIDERS.has(e) && isDir(path.join(base, e))) derived.add(e); // unknown dir names ignored
   }
 }
-if (docker) derived.add("hosted");
+if (docker && !cloudServices) derived.add("hosted");
 
 // metadata.providers may only NARROW the derived set, never add a target Isoloom did not produce.
 let providers = [...derived];
