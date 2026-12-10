@@ -1,0 +1,24 @@
+name: Test
+
+# The action's own tests: index.js is run as a lab's workflow runs it, against small labs made in a
+# temporary folder (an Isoloom container lab, a VM lab, a cloud lab with cloud/lab.yml), with the
+# network stubbed, and what it would publish is checked.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --check index.js
+      - run: node --test test/

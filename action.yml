@@ -30,13 +30,15 @@ inputs:
     default: "true"
   isothrum_version:
     description: >-
-      The Isothrum runner release this lab was validated against (the version the CI pins), as a
-      semantic version like 0.11.0. Recorded as the minimum runner a launcher needs to run the lab.
+      The oldest Isothrum runner release that runs this lab, as a semantic version like 3.0.0,
+      passed by the lab's publish workflow (the lab's files can't set it). Recorded as the minimum
+      runner a launcher needs to run the lab: a launcher bundling an older Isothrum hides it.
     required: true
   isoloom_bin:
     description: >-
       The isoloom CLI to read the spec format and version from (`isoloom validate --json`).
-      Defaults to `isoloom` on PATH; the lab's generate step must have installed it.
+      Defaults to `isoloom` on PATH; the lab's generate step must have installed it. Not used for
+      a cloud lab (cloud/*.tf and cloud/lab.yml), which has no Isoloom spec.
     required: false
     default: isoloom
 runs:
