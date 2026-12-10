@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 "use strict";
 
-// Registers the calling lab repository with CyberCTF. The lab's own files (.ctf/metadata.json and
-// the generated .isoloom tree) are UNTRUSTED input: everything read from them is validated and
+// Registers the calling lab repository with CyberCTF. The lab's own files (.ctf/metadata.json, and
+// the generated .isoloom tree or a cloud lab's cloud/lab.yml) are UNTRUSTED input: everything read from them is validated and
 // nothing is ever interpolated into a shell command or a query string (the GraphQL call is fully
 // parameterised, the request bodies are built as native objects). The identity of what gets
 // published (repository, commit) comes from the trusted GitHub context, and the slug is pinned to
@@ -173,30 +173,72 @@ function isoloomCompat() {
   return { specFormat, minIsoloom };
 }
 
-// Cloud services (Isoloom's cloud-services target): a Terraform module applied into the
-// player's own cloud account, the cloud named in the resolved spec.
-const cloudServices = isFile(".isoloom/cloud-services/up.sh");
-const runtime = cloudServices ? "CLOUD" : isFile(".isoloom/docker/compose.yml") ? "DOCKER" : "VM";
+// A cloud lab, in the launcher's format: its own Terraform module in cloud/ (cloud/*.tf) and the
+// launcher's file for it beside it, cloud/lab.yml, which names the cloud whose account runs it.
+// Isoloom has no part in such a lab (it has no isoloom.yml): nothing is generated and Isoloom is
+// not asked for a spec format. The lab file is untrusted: a regular file of the repository (never
+// a link, which could point at a file of the runner), bounded, and only its top-level `provider`
+// is read here, from a strict pattern, and allowlisted. The launcher reads the whole file.
+const CLOUD_LAB_FILE = "cloud/lab.yml";
+function cloudLab() {
+  let st;
+  try {
+    st = fs.lstatSync(CLOUD_LAB_FILE);
+  } catch {
+    return null;
+  }
+  if (st.isSymbolicLink() || !st.isFile() || !fs.lstatSync("cloud").isDirectory()) {
+    fail(`${CLOUD_LAB_FILE} must be a regular file in a cloud/ folder, neither of them a link`);
+  }
+  if (st.size > 64 * 1024) fail(`${CLOUD_LAB_FILE} is too large`);
+  if (isFile("isoloom.yml")) fail(`a lab is either an Isoloom spec (isoloom.yml) or a cloud lab (${CLOUD_LAB_FILE}), not both`);
+  const text = fs.readFileSync(CLOUD_LAB_FILE, "utf8");
+  if (CONTROL_CHARS.test(text)) fail(`${CLOUD_LAB_FILE} contains control characters`);
+  // Top-level keys only (no indentation): `provider: aws`, quoted or not, a comment allowed after.
+  const lines = text.split(/\r?\n/).filter((l) => /^provider\s*:/.test(l));
+  if (lines.length !== 1) fail(`${CLOUD_LAB_FILE} must name its cloud once, as a top-level \`provider:\``);
+  const m = /^provider\s*:\s*(?:"([a-z]+)"|'([a-z]+)'|([a-z]+))\s*(?:#.*)?$/.exec(lines[0]);
+  const provider = m && (m[1] || m[2] || m[3]);
+  if (!provider || !CLOUD_PROVIDERS.has(provider)) fail(`${CLOUD_LAB_FILE}: provider must be aws, azure or gcp`);
+  let tf = [];
+  try {
+    tf = fs.readdirSync("cloud").filter((f) => f.endsWith(".tf") && isFile(path.join("cloud", f)));
+  } catch {
+    tf = [];
+  }
+  if (tf.length === 0) fail(`${CLOUD_LAB_FILE} is there but cloud/ holds no Terraform module (cloud/*.tf)`);
+  return { provider };
+}
+const cloudLabFile = cloudLab();
+
+// Isoloom's former cloud-services target (Isoloom 0.10 to 2.x, a spec's `cloud:` section): its
+// generated tree, the cloud named in resolved.json. Isoloom 3.0 removed it, but labs still built
+// with an older Isoloom register this way until they move to cloud/*.tf + cloud/lab.yml.
+const cloudServices = !cloudLabFile && isFile(".isoloom/cloud-services/up.sh");
+
+const runtime = cloudLabFile || cloudServices ? "CLOUD" : isFile(".isoloom/docker/compose.yml") ? "DOCKER" : "VM";
 
 // The ways the lab can run, each from the edition Isoloom generated for it. A dual-form lab (one
 // isoloom.yml generated as both a Docker and a Vagrant edition) reports more than one, so the
-// launcher can offer a place for each; `runtime` above stays the primary/legacy value.
-const docker = isFile(".isoloom/docker/compose.yml");
-const vm = isFile(".isoloom/vagrant/Vagrantfile");
-const cloud = cloudServices;
+// launcher can offer a place for each; `runtime` above stays the primary/legacy value. A cloud
+// lab in the launcher's format runs one way only, in its cloud.
+const docker = !cloudLabFile && isFile(".isoloom/docker/compose.yml");
+const vm = !cloudLabFile && isFile(".isoloom/vagrant/Vagrantfile");
+const cloud = !!cloudLabFile || cloudServices;
 
 const derived = new Set();
+if (cloudLabFile) derived.add(cloudLabFile.provider);
 if (cloudServices) {
-  let cloud;
+  let resolved;
   try {
-    cloud = JSON.parse(fs.readFileSync(".isoloom/resolved.json", "utf8")).cloud;
+    resolved = JSON.parse(fs.readFileSync(".isoloom/resolved.json", "utf8")).cloud;
   } catch {
     fail("cannot read .isoloom/resolved.json (regenerate with Isoloom 0.10 or later)");
   }
-  if (!cloud || !CLOUD_PROVIDERS.has(cloud.provider)) fail("resolved.json names no supported cloud (aws, azure, gcp)");
-  derived.add(cloud.provider);
+  if (!resolved || !CLOUD_PROVIDERS.has(resolved.provider)) fail("resolved.json names no supported cloud (aws, azure, gcp)");
+  derived.add(resolved.provider);
 }
-if (isFile(".isoloom/vagrant/Vagrantfile")) {
+if (vm) {
   ["virtualbox", "vmware_desktop", "parallels", "hyperv", "libvirt", "vmware_esxi"].forEach((p) => derived.add(p));
   // QEMU (an x86 lab emulated on an Apple Silicon Mac): only from an Isoloom that generates it
   // (0.10+: the Vagrantfile reads HOST_ARCH), and only when every VM got its network there.
@@ -205,8 +247,8 @@ if (isFile(".isoloom/vagrant/Vagrantfile")) {
   const vagrantfile = fs.readFileSync(".isoloom/vagrant/Vagrantfile", "utf8");
   if (/^HOST_ARCH = /m.test(vagrantfile) && !vagrantfile.includes("# No private network on QEMU:")) derived.add("qemu");
 }
-if (isDir(".isoloom/proxmox") || isDir(".isoloom/docker-vm/proxmox")) derived.add("proxmox");
-for (const base of [".isoloom/cloud-docker", ".isoloom/cloud-vm"]) {
+if (!cloudLabFile && (isDir(".isoloom/proxmox") || isDir(".isoloom/docker-vm/proxmox"))) derived.add("proxmox");
+for (const base of cloudLabFile ? [] : [".isoloom/cloud-docker", ".isoloom/cloud-vm"]) {
   let entries = [];
   try {
     entries = fs.readdirSync(base);
@@ -217,7 +259,7 @@ for (const base of [".isoloom/cloud-docker", ".isoloom/cloud-vm"]) {
     if (ALLOWED_PROVIDERS.has(e) && isDir(path.join(base, e))) derived.add(e); // unknown dir names ignored
   }
 }
-if (!cloudServices && isFile(".isoloom/docker/compose.yml")) derived.add("hosted");
+if (docker && !cloudServices) derived.add("hosted");
 
 // metadata.providers may only NARROW the derived set, never add a target Isoloom did not produce.
 let providers = [...derived];
@@ -227,7 +269,9 @@ if (meta.providers !== undefined) {
   providers = providers.filter((p) => narrow.has(p));
 }
 providers = providers.filter((p) => ALLOWED_PROVIDERS.has(p)).sort();
-if (providers.length === 0) fail("no supported providers found under .isoloom (run `isoloom generate` first)");
+if (providers.length === 0) {
+  fail(cloudLabFile ? "metadata.providers leaves none of the lab's cloud" : "no supported providers found under .isoloom (run `isoloom generate` first)");
+}
 
 let architectures;
 if (meta.architectures !== undefined) {
@@ -238,8 +282,9 @@ if (meta.architectures !== undefined) {
   architectures = runtime === "VM" ? ["x86_64"] : ["x86_64", "aarch64"];
 }
 
-// Engine compatibility, computed from the lab's spec with the Isoloom that generated it.
-const compat = isoloomCompat();
+// Engine compatibility, computed from the lab's spec with the Isoloom that generated it. A cloud
+// lab has no spec: no spec format and no Isoloom minimum are sent, only the Isothrum one.
+const compat = cloudLabFile ? null : isoloomCompat();
 
 // --- brief (.ctf/brief.md, optional): the lab's brief, Markdown, shown to players above the
 // objectives (the scene and the accounts they start with). Untrusted: a regular file of the
@@ -392,7 +437,8 @@ async function main() {
     slug, title, description, category, difficulty,
     evidenceKind, evidenceParams: JSON.stringify(evidenceParams),
     capabilities, question, runtime, docker, vm, cloud, repository, commit, providers, architectures,
-    specFormat: compat.specFormat, minIsoloom: compat.minIsoloom, minIsothrum: isothrumVersion,
+    ...(compat ? { specFormat: compat.specFormat, minIsoloom: compat.minIsoloom } : {}),
+    minIsothrum: isothrumVersion,
     ...(objectives ? { objectives } : {}),
     // Sent only when the lab has a brief file: an empty one clears the brief, none keeps it.
     ...(brief !== undefined ? { contentMd: brief } : {}),
@@ -425,7 +471,7 @@ async function main() {
   if (!out) fail("publishLab returned no data");
   console.log(`Published ${slug} [${runtime}]: ${out.state} (${out.labId})`);
   console.log(`Providers: ${providers.join(", ")}`);
-  console.log(`Engine: ${compat.specFormat}, isoloom ${compat.minIsoloom}, isothrum ${isothrumVersion}`);
+  console.log(compat ? `Engine: ${compat.specFormat}, isoloom ${compat.minIsoloom}, isothrum ${isothrumVersion}` : `Engine: cloud lab (${CLOUD_LAB_FILE}), isothrum ${isothrumVersion}`);
   if (brief !== undefined) console.log(`Brief: ${brief ? `${brief.length} characters` : "cleared"}`);
   if (objectives) console.log(`Objectives:${objectives.map((o) => o.key + (o.steps ? ` (${o.steps.length} steps)` : "")).join(", ")}`);
 }
