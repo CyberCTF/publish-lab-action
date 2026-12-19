@@ -130,6 +130,18 @@ if (meta.capabilities !== undefined) {
   capabilities = meta.capabilities.map((c, i) => kebab(c, `capabilities[${i}]`));
 }
 
+// The minutes from launch until the lab is usable, as its author measured them: the launcher shows
+// it as an indicative launch time. Optional; a JSON integer only (not "18", not 1.5). Without it
+// the key is not sent at all, so a backend whose PublishLabInput lacks launchMinutes still takes
+// the lab.
+let launchMinutes;
+if (meta.launch_minutes !== undefined) {
+  launchMinutes = meta.launch_minutes;
+  if (!Number.isInteger(launchMinutes) || launchMinutes < 1 || launchMinutes > 600) {
+    fail("launch_minutes must be an integer 1..600 (minutes from launch until the lab is usable)");
+  }
+}
+
 // --- runtime and providers: derived from the generated tree, strictly allowlisted ---
 const isFile = (p) => {
   try {
@@ -442,6 +454,8 @@ async function main() {
     ...(objectives ? { objectives } : {}),
     // Sent only when the lab has a brief file: an empty one clears the brief, none keeps it.
     ...(brief !== undefined ? { contentMd: brief } : {}),
+    // Sent only when metadata declares it, so the action still works against an older backend.
+    ...(launchMinutes !== undefined ? { launchMinutes } : {}),
   };
   const res = await fetch(`${backendUrl}/graphql`, {
     method: "POST",
@@ -472,6 +486,7 @@ async function main() {
   console.log(`Published ${slug} [${runtime}]: ${out.state} (${out.labId})`);
   console.log(`Providers: ${providers.join(", ")}`);
   console.log(compat ? `Engine: ${compat.specFormat}, isoloom ${compat.minIsoloom}, isothrum ${isothrumVersion}` : `Engine: cloud lab (${CLOUD_LAB_FILE}), isothrum ${isothrumVersion}`);
+  if (launchMinutes !== undefined) console.log(`Launch time: about ${launchMinutes} min`);
   if (brief !== undefined) console.log(`Brief: ${brief ? `${brief.length} characters` : "cleared"}`);
   if (objectives) console.log(`Objectives:${objectives.map((o) => o.key + (o.steps ? ` (${o.steps.length} steps)` : "")).join(", ")}`);
 }
