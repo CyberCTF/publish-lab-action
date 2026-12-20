@@ -120,3 +120,30 @@ test("isothrum_version is still required", () => {
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /isothrum_version/);
 });
+
+test("launch_minutes, when the lab declares it, is sent as launchMinutes", () => {
+  const r = run(lab({ ...CLOUD, ".ctf/metadata.json": JSON.stringify({ ...META, launch_minutes: 18 }) }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.input.launchMinutes, 18);
+  assert.match(r.stdout, /Launch time: about 18 min/);
+  for (const edge of [1, 600]) {
+    const e = run(lab({ ...CLOUD, ".ctf/metadata.json": JSON.stringify({ ...META, launch_minutes: edge }) }));
+    assert.equal(e.status, 0, e.stderr);
+    assert.equal(e.input.launchMinutes, edge);
+  }
+});
+
+test("without launch_minutes, no launchMinutes key is sent (an older backend still takes the lab)", () => {
+  const r = run(lab(CLOUD));
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!("launchMinutes" in r.input), JSON.stringify(r.input));
+});
+
+test("a launch_minutes that isn't an integer 1..600 is refused before anything is sent", () => {
+  for (const bad of [0, 601, 1.5, "18", -5, null, true]) {
+    const r = run(lab({ ...CLOUD, ".ctf/metadata.json": JSON.stringify({ ...META, launch_minutes: bad }) }));
+    assert.notEqual(r.status, 0, JSON.stringify(bad));
+    assert.match(r.stderr, /launch_minutes must be an integer 1\.\.600/, JSON.stringify(bad));
+    assert.equal(r.input, null, "nothing may be published");
+  }
+});

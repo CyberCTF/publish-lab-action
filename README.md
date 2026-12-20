@@ -89,6 +89,7 @@ A push to a lab repo must not be able to publish on its own. Two controls:
     which every VM got its network on QEMU (at most two VMs per network).
   - Every string is length-bounded and rejected if it contains control characters; `category`,
     `evidence_kind` and `capabilities` must be enum-style tokens; `difficulty` must be 1..5.
+    `launch_minutes`, when present, must be a JSON integer 1..600.
   - Credentials, the token and the endpoints are masked in the log.
 
 ## Tests
@@ -101,6 +102,20 @@ temporary folder, with the network stubbed (`test/fetch-stub.js`); CI runs it on
 Move from the org secret to keyless **GitHub OIDC**: the lab's workflow mints a short-lived OIDC
 token and CyberAuth federates it (verifying the issuer and that the repo is under CyberCTF), so no
 long-lived secret is stored anywhere. Needs a one-time CyberAuth change to trust GitHub's OIDC.
+
+## Launch time (`launch_minutes` in `.ctf/metadata.json`, optional)
+
+The minutes from launch until the lab is usable, as the lab's author measured them; the launcher
+shows it as an indicative launch time ("≈ 18 min").
+
+```json
+{ "title": "...", "difficulty": 2, "evidence_kind": "secret", "launch_minutes": 18 }
+```
+
+It must be a JSON integer from 1 to 600 (`"18"`, `1.5`, `0` or `601` fail the publish). It is sent
+as `publishLab`'s `launchMinutes`, which needs a CyberBackend whose `PublishLabInput` takes
+`launchMinutes`. Without the field the key is not sent at all, so a lab that doesn't declare it
+publishes against any backend.
 
 ## Brief (`.ctf/brief.md`, optional)
 
